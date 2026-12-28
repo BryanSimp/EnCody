@@ -33,6 +33,14 @@ def display(path, roots=None):
     return os.path.relpath(path, root) if root else path
 
 
+TV_DIRS = {"tvshows", "tv", "tv shows", "shows", "series"}
+
+
+def is_tv(path):
+    """True for files under <drive>/tvshows/ (first folder below the media root)."""
+    return display(path).split(os.sep)[0].lower() in TV_DIRS
+
+
 def is_temp(name):
     return name.startswith(".") and config.TMP_MARK in name
 

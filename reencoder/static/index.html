@@ -104,7 +104,10 @@
     <label><input type="checkbox" name="audio_remove_foreign"> Remove non-English audio tracks
       <small>Uses the original language from Sonarr/Radarr (URL + API key under Integrations). Non-English titles are not touched. Files without English audio, or with an unknown original language, wait in Needs review.</small></label>
     <label><input type="checkbox" name="audio_normalize"> Level the volume: bring every file to the same loudness
-      <small>One constant gain per track, so quiet and loud scenes keep their difference. Levelled tracks are re-encoded; 7.1 and Atmos tracks are left alone.</small></label>
+      <small>One constant gain per track, so quiet and loud scenes keep their difference. Levelled tracks are re-encoded; 7.1 and Atmos tracks are always left alone.</small></label>
+    <label>Level the volume of <select name="audio_level_scope"><option value="all">Movies and TV shows</option><option value="tv">TV shows only (files under tvshows/)</option></select></label>
+    <label><input type="checkbox" name="audio_protect_hq"> Never re-encode lossless or DTS audio
+      <small>TrueHD, DTS (all kinds), FLAC and PCM keep their original quality, so the volume of those files is not levelled.</small></label>
     <label>Target loudness (LUFS) <input name="audio_target_lufs" type="number" min="-31" max="-14" step="0.5">
       <small>-24 = US TV level. Higher (e.g. -20) = louder. Changing it later processes every file again.</small></label>
   </fieldset>

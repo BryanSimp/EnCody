@@ -29,6 +29,8 @@ DEFAULTS = {
     # Audio (both off by default; they also process files whose video is already done)
     "audio_remove_foreign": False,  # drop non-English tracks from English titles
     "audio_normalize": False,       # bring every track to the same loudness
+    "audio_level_scope": "all",     # all | tv (files under tvshows/ only)
+    "audio_protect_hq": True,       # never re-encode lossless or DTS audio
     "audio_target_lufs": -24.0,     # -24 = US broadcast level
     # Scanner / skip rules
     "skip_codecs": ["hevc", "av1"],  # already-efficient source codecs (target codec is always skipped)
@@ -78,6 +80,7 @@ DEFAULTS = {
 ENUMS = {
     "codec": set(CODECS),
     "bit_depth": {"auto", "10", "8"},
+    "audio_level_scope": {"all", "tv"},
     "sort": {"size_desc", "size_asc", "path"},
     "window_end_action": {"finish", "abort"},
 }

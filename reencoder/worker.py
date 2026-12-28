@@ -445,7 +445,7 @@ class Worker:
         keep, gains, lufs = None, {}, {}
         if audio.enabled(s) and job.probe.get("tracks"):
             keep, _ = audio.language_plan(job.path, job.probe, s)
-            pending = audio.level_pending(job.probe, s, keep)
+            pending = audio.level_pending(job.path, job.probe, s, keep)
             if pending and not self._measure(job, s, pending):
                 return
             lufs = job.probe.get("lufs") or {}
