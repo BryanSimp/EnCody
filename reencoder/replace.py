@@ -23,6 +23,24 @@ def copy_perms(src_st, dst):
         pass  # not root / different owner: keep what we have
 
 
+def link_to_trash(original, root):
+    tp = trash_path(original, root)
+    os.makedirs(os.path.dirname(tp), exist_ok=True)
+    if os.path.exists(tp):
+        os.remove(tp)
+    os.link(original, tp)  # same drive: instant, no extra space until the original is unlinked
+
+
+def delete(path, s, roots=None):
+    """Delete a file the user rejected (Needs review). Goes to the trash if originals are kept."""
+    path = paths.safe_path(path, roots)
+    keep = not s["delete_original"] or s["trash_days"] > 0
+    if keep:
+        link_to_trash(path, paths.root_of(path, roots))
+    os.remove(path)
+    return f"moved to {config.TRASH_DIR}" if keep else "deleted"
+
+
 def replace(original, tmp, final, s, roots=None):
     """Swap the verified temp file into place. Returns a short note for the log."""
     original = paths.safe_path(original, roots)
@@ -36,11 +54,7 @@ def replace(original, tmp, final, s, roots=None):
 
     note = ""
     if keep:
-        tp = trash_path(original, root)
-        os.makedirs(os.path.dirname(tp), exist_ok=True)
-        if os.path.exists(tp):
-            os.remove(tp)
-        os.link(original, tp)  # same drive: instant, no extra space until the original is unlinked
+        link_to_trash(original, root)
         note = f"original kept in {config.TRASH_DIR}"
     os.replace(tmp, final)  # atomic; when final == original this also drops the old file
     if final != original:

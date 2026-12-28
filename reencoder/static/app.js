@@ -4,6 +4,8 @@ const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 let settings = {};
 let browsePath = "";
 let tab = "queue";
+const picked = new Set();  // files ticked on the Needs review tab
+let reviewRows = [];
 
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -48,6 +50,8 @@ async function refreshState() {
     ...(st.cleanup.configured || st.cleanup.freed_total ? [["Downloads cleaned", bytes(st.cleanup.freed_total)]] : []),
   ].map(([k, v]) => `<div class="card"><div class="k">${k}</div><div class="v">${esc(v)}</div></div>`).join("");
 
+  $("#review-count").textContent = c.review ? `(${c.review})` : "";
+
   const w = st.window;
   let txt = st.settings.dry_run ? "<b class='warn'>DRY RUN is on</b> - nothing will be changed. " : "";
   if (st.manual) txt += "Running now (manual). ";
@@ -61,9 +65,9 @@ async function refreshState() {
 
   $("#jobs").innerHTML = st.jobs.map((j) => `
     <div class="job">
-      <div><b>${esc(j.display)}</b> <span class="muted">${esc(j.codec)} ${esc(j.res)} ${bytes(j.size)}${j.remux ? " (remux)" : ` | decode: ${esc(j.decode === "cpu" ? "CPU" : j.decode)}`}</span></div>
+      <div><b>${esc(j.display)}</b> <span class="muted">${esc(j.codec)} ${esc(j.res)} ${bytes(j.size)}${j.remux ? " (video copied)" : ` | decode: ${esc(j.decode === "cpu" ? "CPU" : j.decode)}`}</span></div>
       <div class="bar"><div style="width:${j.percent}%"></div></div>
-      <div class="muted">${j.phase === "verifying" ? "verifying..." : `${j.percent}% | ${Math.round(j.fps)} fps | ${j.speed.toFixed(1)}x | file ETA ${dur(j.eta)}`}${st.jellyfin_busy ? " | PAUSED (Jellyfin)" : st.throttled ? ` | throttled ${st.settings.daytime_limit_pct}%` : ""}</div>
+      <div class="muted">${j.phase === "verifying" ? "verifying..." : j.phase === "measuring" ? `measuring volume ${j.percent}%` : `${j.percent}% | ${Math.round(j.fps)} fps | ${j.speed.toFixed(1)}x | file ETA ${dur(j.eta)}`}${st.jellyfin_busy ? " | PAUSED (Jellyfin)" : st.throttled ? ` | throttled ${st.settings.daytime_limit_pct}%` : ""}</div>
     </div>`).join("");
 }
 
@@ -76,6 +80,13 @@ async function refreshTab() {
   } else if (tab === "history") {
     const rows = await api("/api/history");
     $("#history").innerHTML = rows.map((h) => `<tr><td>${when(h.finished)}</td><td>${esc(h.display)}</td><td class="r-${esc(h.result)}">${esc(h.result)}</td><td>${bytes(h.orig_size)}</td><td>${h.new_size ? bytes(h.new_size) : ""}</td><td>${h.saved ? bytes(h.saved) : ""}</td><td>${dur(h.finished - h.started)}</td><td>${esc(h.message)}</td></tr>`).join("");
+  } else if (tab === "review") {
+    reviewRows = await api("/api/files?status=review&limit=1000");
+    const paths = new Set(reviewRows.map((r) => r.path));
+    for (const p of picked) if (!paths.has(p)) picked.delete(p);
+    $("#review").innerHTML = reviewRows.map((r) => `<tr><td><input type="checkbox" data-pick="${esc(r.path)}" aria-label="Select" ${picked.has(r.path) ? "checked" : ""}></td><td>${esc(r.display)}</td><td>${bytes(r.size)}</td><td>${(r.tracks || []).map(esc).join("<br>")}</td><td>${esc(r.reason)}</td></tr>`).join("")
+      || "<tr><td colspan=5>Nothing to review.</td></tr>";
+    reviewButtons();
   } else if (tab === "failed") {
     const [f, n, s] = await Promise.all(["failed", "no_savings", "skipped"].map((x) => api(`/api/files?status=${x}&limit=500`)));
     const retry = (p) => `<button class="small" data-retry="${esc(p)}">Retry</button>`;
@@ -102,6 +113,31 @@ async function refreshTab() {
     el.textContent = (await api("/api/logs")).lines.join("\n");
     if (atBottom) el.scrollTop = el.scrollHeight;
   }
+}
+
+// ---- review ----
+function reviewButtons() {
+  const rows = reviewRows.filter((r) => picked.has(r.path));
+  document.querySelectorAll("[data-review]").forEach((b) => {
+    b.disabled = !rows.length || (b.dataset.review === "strip" && !rows.every((r) => r.can_strip));
+  });
+  $("#review-all").checked = rows.length > 0 && rows.length === reviewRows.length;
+}
+
+async function decide(action) {
+  const paths = reviewRows.filter((r) => picked.has(r.path)).map((r) => r.path);
+  if (action === "delete" && !confirm(`Delete ${paths.length} file(s) from your library?`)) return;
+  let msg;
+  try {
+    const r = await api("/api/review", { method: "POST", body: JSON.stringify({ action, paths }) });
+    picked.clear();
+    msg = `${r.done} file(s) updated.` + (r.errors.length ? ` Not changed: ${r.errors.join("; ")}` : "");
+  } catch (e) {
+    msg = "Error: " + e.message;
+  }
+  $("#review-status").textContent = msg;
+  refreshState();
+  refreshTab();
 }
 
 // ---- folders ----
@@ -173,6 +209,8 @@ document.addEventListener("click", async (ev) => {
   } else if (t.dataset.browse !== undefined) {
     ev.preventDefault();
     browse(t.dataset.browse);
+  } else if (t.dataset.review) {
+    decide(t.dataset.review);
   } else if (t.dataset.retry) {
     await api("/api/retry", { method: "POST", body: JSON.stringify({ path: t.dataset.retry }) });
     refreshTab();
@@ -195,6 +233,8 @@ document.addEventListener("click", async (ev) => {
 });
 document.addEventListener("change", (ev) => {
   const t = ev.target;
+  if (t.dataset.pick) { t.checked ? picked.add(t.dataset.pick) : picked.delete(t.dataset.pick); reviewButtons(); }
+  if (t.id === "review-all") { reviewRows.forEach((r) => (t.checked ? picked.add(r.path) : picked.delete(r.path))); refreshTab(); }
   if (t.dataset.inc) toggleFolder("folders", t.dataset.inc, t.checked);
   if (t.dataset.exc) toggleFolder("excludes", t.dataset.exc, t.checked);
 });

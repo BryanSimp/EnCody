@@ -25,6 +25,7 @@
 <nav id="tabs">
   <button data-tab="queue" class="active">Queue</button>
   <button data-tab="history">History</button>
+  <button data-tab="review">Needs review <span id="review-count"></span></button>
   <button data-tab="failed">Failed / skipped</button>
   <button data-tab="downloads">Downloads</button>
   <button data-tab="folders">Folders</button>
@@ -39,6 +40,12 @@
 
 <section class="tab hidden" id="tab-history">
   <table><thead><tr><th>Finished</th><th>File</th><th>Result</th><th>Original</th><th>New</th><th>Saved</th><th>Took</th><th>Note</th></tr></thead><tbody id="history"></tbody></table>
+</section>
+
+<section class="tab hidden" id="tab-review">
+  <p class="hint">Files whose audio language needs your decision. They are not encoded until you choose. <b>Keep as is</b>: leave all audio and don't ask again. <b>English only</b>: remove the other languages. <b>Delete file</b>: remove the video (to the trash, if you keep originals).</p>
+  <p><button data-review="keep">Keep as is</button> <button data-review="strip">English only</button> <button data-review="delete" class="danger">Delete file</button> <span id="review-status"></span></p>
+  <table><thead><tr><th><input type="checkbox" id="review-all" aria-label="Select all"></th><th>File</th><th>Size</th><th>Audio tracks</th><th>Why</th></tr></thead><tbody id="review"></tbody></table>
 </section>
 
 <section class="tab hidden" id="tab-failed">
@@ -89,7 +96,17 @@
     <label>Stuck job watchdog: kill ffmpeg after N minutes without progress (0 = off) <input name="stall_minutes" type="number" min="0" max="1440">
       <small>Progress = output time or video frames. Paused time does not count. The file is marked failed (Retry puts it back).</small></label>
     <label>Concurrent jobs <input name="concurrent_jobs" type="number" min="1" max="4"></label>
-    <p class="hint">Audio, subtitles, attachments and chapters are always copied (<code>-map 0</code>).</p>
+    <p class="hint">Subtitles, attachments and chapters are always copied. Audio too, unless you turn on a rule below.</p>
+  </fieldset>
+
+  <fieldset><legend>Audio</legend>
+    <p class="hint">These rules also process files whose video is already done (the video is copied, not re-encoded).</p>
+    <label><input type="checkbox" name="audio_remove_foreign"> Remove non-English audio tracks
+      <small>Uses the original language from Sonarr/Radarr (URL + API key under Integrations). Non-English titles are not touched. Files without English audio, or with an unknown original language, wait in Needs review.</small></label>
+    <label><input type="checkbox" name="audio_normalize"> Level the volume: bring every file to the same loudness
+      <small>One constant gain per track, so quiet and loud scenes keep their difference. Levelled tracks are re-encoded; 7.1 and Atmos tracks are left alone.</small></label>
+    <label>Target loudness (LUFS) <input name="audio_target_lufs" type="number" min="-31" max="-14" step="0.5">
+      <small>-24 = US TV level. Higher (e.g. -20) = louder. Changing it later processes every file again.</small></label>
   </fieldset>
 
   <fieldset><legend>Skip rules</legend>

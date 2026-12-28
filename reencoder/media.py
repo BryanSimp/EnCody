@@ -4,10 +4,11 @@ import os
 import subprocess
 import time
 
-from . import config
+from . import audio, config
 from .settings import CODECS
 
 HDR_TRANSFERS = {"smpte2084", "arib-std-b67"}
+REMUX = "remux to mkv"
 DV_TAGS = {"dvh1", "dvhe", "dav1", "dva1"}
 
 
@@ -96,6 +97,7 @@ def summarize(data):
         "video_index": vi,
         "video": sum(1 for s in vids if not (s.get("disposition") or {}).get("attached_pic")),
         "audio": sum(1 for s in streams if s.get("codec_type") == "audio"),
+        "tracks": [audio.summarize_track(s) for s in streams if s.get("codec_type") == "audio"],
         "subs": sum(1 for s in streams if s.get("codec_type") == "subtitle"),
         "sub_codecs": [s.get("codec_name", "") for s in streams if s.get("codec_type") == "subtitle"],
     }
@@ -115,29 +117,59 @@ def resolution(p):
 
 
 def stat_skip(st, s, now=None):
-    """Skip rules that need only os.stat(). Returns a reason or None."""
+    """Skip rules that need only os.stat(). Returns a reason or None.
+    The size rule is about video savings, so with an audio rule on it is left to classify()."""
     now = now or time.time()
     if s["skip_recent_minutes"] and now - st.st_mtime < s["skip_recent_minutes"] * 60:
         return "modified recently"
     if s["skip_hardlinked"] and st.st_nlink > 1:
         return "hardlinked (likely seeding)"
-    if st.st_size < s["min_size_mb"] * 1024 * 1024:
-        return f"smaller than {s['min_size_mb']} MB"
-    return None
+    return None if audio.enabled(s) else too_small(st.st_size, s)
+
+
+def too_small(size, s):
+    return f"smaller than {s['min_size_mb']} MB" if size < s["min_size_mb"] * 1024 * 1024 else None
 
 
 def needs_remux(path, s):
     return s["convert_to_mkv"] and os.path.splitext(path)[1].lower() != ".mkv"
 
 
-def classify(path, p, s):
-    """Decide on probed file. Returns (status, reason). status: todo | ok | skipped."""
+AUDIO_ONLY = "audio only"
+
+
+def classify(path, p, s, size=None):
+    """Decide on a probed file. Returns (status, reason).
+    status: todo | ok | skipped | review, or the stored final status (done / no_savings)."""
+    status, reason = classify_video(path, p, s, size)
+    if p.get("video_index") is None or p["dv"]:
+        return status, reason  # never touched
+    todo, review = audio.work(path, p, s)
+    if review:
+        return "review", review
+    if not todo:
+        return status, reason
+    if status == "todo":
+        return status, f"{reason}, {todo}" if reason else todo
+    return "todo", f"{AUDIO_ONLY}: {todo}"
+
+
+def copies_video(reason):
+    """True for jobs (by classify() reason) that do not re-encode the video."""
+    return reason.startswith((REMUX, AUDIO_ONLY))
+
+
+def classify_video(path, p, s, size=None):
     if p.get("video_index") is None:
         return "skipped", "no video stream"
+    if p.get("video_final"):  # video was done or not worth it before; only audio work is left
+        return tuple(p["video_final"])
+    if size is not None and too_small(size, s):
+        return "skipped", too_small(size, s)
     target = CODECS[s["codec"]]
     if p["codec"] == target or p["codec"] in s["skip_codecs"]:
         if needs_remux(path, s):
-            return "todo", "remux to mkv"
+            return "todo", REMUX
         return "ok", f"already {p['codec']}"
     if p["dv"]:
         return "skipped", "Dolby Vision (cannot be preserved)"

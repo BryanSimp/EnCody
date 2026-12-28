@@ -26,6 +26,10 @@ DEFAULTS = {
     "render_device": "/dev/dri/renderD128",
     "hw_decode": True,        # QSV: decode on the GPU too (falls back to CPU decode if that fails)
     "stall_minutes": 10,      # kill a job whose ffmpeg makes no progress for N minutes (0 = off)
+    # Audio (both off by default; they also process files whose video is already done)
+    "audio_remove_foreign": False,  # drop non-English tracks from English titles
+    "audio_normalize": False,       # bring every track to the same loudness
+    "audio_target_lufs": -24.0,     # -24 = US broadcast level
     # Scanner / skip rules
     "skip_codecs": ["hevc", "av1"],  # already-efficient source codecs (target codec is always skipped)
     "skip_recent_minutes": 30,
@@ -81,6 +85,7 @@ RANGES = {
     "quality": (1, 63),
     "quality_tv": (1, 63),
     "quality_animation": (1, 63),
+    "audio_target_lufs": (-31, -14),
     "skip_recent_minutes": (0, 100000),
     "min_size_mb": (0, 1000000),
     "max_failures": (1, 100),

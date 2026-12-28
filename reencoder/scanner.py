@@ -4,7 +4,7 @@ import os
 import time
 from collections import Counter
 
-from . import config, media, paths
+from . import audio, config, media, paths
 
 log = logging.getLogger("reencoder")
 
@@ -46,20 +46,30 @@ def evaluate(path, st, old, s, now=None, probe=media.probe):
     row = {"path": path, "size": st.st_size, "mtime": st.st_mtime,
            "failures": 0 if changed else old["failures"],
            "probe": None if changed else old["probe"], "status": "todo", "reason": ""}
-    if not changed and old["status"] in STICKY:
+    final = not changed and old["status"] in STICKY
+    if final:
         row.update(status=old["status"], reason=old["reason"])
+        if not audio.enabled(s):
+            return row
+    elif not audio.enabled(s) and (row["probe"] or {}).get("video_final"):
+        row["status"], row["reason"] = row["probe"]["video_final"]  # audio rules were turned off again
         return row
     reason = media.stat_skip(st, s, now)
+    if reason and final:
+        return row
     if reason:
         row.update(status="skipped", reason=reason)
         return row
-    if row["probe"] is None:
+    # Files indexed before the audio rules existed have no track list yet: probe them once more.
+    if row["probe"] is None or (audio.enabled(s) and "tracks" not in row["probe"]):
         try:
-            row["probe"] = probe(path)
+            row["probe"] = {**(row["probe"] or {}), **probe(path)}
         except media.ProbeError as e:
             row.update(status="skipped", reason=f"ffprobe failed: {e}"[:300])
             return row
-    status, reason = media.classify(path, row["probe"], s)
+    if final:
+        row["probe"]["video_final"] = [old["status"], old["reason"]]
+    status, reason = media.classify(path, row["probe"], s, st.st_size)
     if status == "todo" and row["failures"] >= s["max_failures"]:
         status, reason = "failed", (old or {}).get("reason") or f"failed {row['failures']} times"
     row.update(status=status, reason=reason)
@@ -79,7 +89,10 @@ def scan(db, s, running=(), roots=None, probe=media.probe):
             st = os.stat(p)
         except OSError:
             continue
-        rows.append(evaluate(p, st, old.get(p), s, probe=probe))
+        o = old.get(p)
+        if o is None or (o["size"], o["mtime"]) != (st.st_size, st.st_mtime):
+            o = db.file(p) or o  # a job may have replaced the file since the scan started
+        rows.append(evaluate(p, st, o, s, probe=probe))
         if len(rows) >= 200:
             db.put_files(rows)
             rows = []
