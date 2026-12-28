@@ -12,13 +12,7 @@ MUXERS = {".mkv": "matroska", ".mp4": "mp4", ".m4v": "mp4", ".mov": "mov"}
 SVT_PRESETS = {"veryslow": 2, "slower": 3, "slow": 4, "medium": 6, "fast": 8, "faster": 10, "veryfast": 12}
 
 
-TV_DIRS = {"tvshows", "tv", "tv shows", "shows", "series"}
-
-
-def is_tv(path):
-    """True for files under <drive>/tvshows/ (first folder below the media root)."""
-    first = paths.display(path).split(os.sep)[0].lower()
-    return first in TV_DIRS
+is_tv = paths.is_tv
 
 
 TIERS = {"animation": "quality_animation", "tv": "quality_tv", "movie": "quality"}

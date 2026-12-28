@@ -106,10 +106,30 @@ def test_what_can_be_levelled(s):
     s["audio_normalize"] = True
     p = {"tracks": [track(), track(ch=8, codec="dts"), track(codec="eac3", profile="Dolby Digital Plus + Dolby Atmos"),
                     track(level="-24")]}
-    assert audio.level_pending(p, s, [0, 1, 2, 3]) == [0]
+    assert audio.level_pending("/x", p, s, [0, 1, 2, 3]) == [0]
     s["audio_target_lufs"] = -20.0
-    assert audio.level_pending(p, s, [0, 1, 2, 3]) == [0, 3]           # other target: again
-    assert audio.level_pending(dict(p, level_checked=-20.0), s, [0, 3]) == []
+    assert audio.level_pending("/x", p, s, [0, 1, 2, 3]) == [0, 3]           # other target: again
+    assert audio.level_pending("/x", dict(p, level_checked=-20.0), s, [0, 3]) == []
+
+
+def test_lossless_and_dts_are_protected(s):
+    s["audio_normalize"] = True
+    for codec in ("dts", "truehd", "flac", "pcm_s24le"):
+        main = track("English", codec=codec, default=True)
+        p = {"tracks": [main, track("English", codec="ac3")]}
+        assert audio.level_pending("/x", p, s, [0, 1]) == [], codec       # nor its AC-3 companion
+        assert audio.work("/x", p, s) == ("", "")                          # not queued at all
+        p = {"tracks": [track("English", default=True), main | {"default": False}]}
+        assert audio.level_pending("/x", p, s, [0, 1]) == [0]
+    s["audio_protect_hq"] = False
+    assert audio.level_pending("/x", {"tracks": [track(codec="dts")]}, s, [0]) == [0]
+
+
+def test_level_tv_only(media, s):
+    s.update(audio_normalize=True, audio_level_scope="tv")
+    p = {"tracks": [track("English")]}
+    assert audio.work(str(media / "movies" / "a.mkv"), p, s) == ("", "")
+    assert audio.work(str(media / "tvshows" / "Show" / "e.mkv"), p, s) == ("level volume", "")
 
 
 def test_output_args_index_and_default():

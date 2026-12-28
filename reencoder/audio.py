@@ -11,7 +11,7 @@ import logging
 import os
 import re
 
-from . import cleanup, config
+from . import cleanup, config, paths
 from .integrations import CallError, norm_path
 
 log = logging.getLogger("reencoder")
@@ -178,8 +178,14 @@ def language_plan(path, p, s):
 
 
 # ---- volume --------------------------------------------------------------------------------
-def can_level(t):
-    """Levelling re-encodes the track. Atmos and 7.1 would lose data, so those are left alone."""
+HQ_CODECS = ("dts", "truehd", "mlp", "flac", "alac", "pcm_")
+
+
+def can_level(t, s):
+    """Levelling re-encodes the track. Atmos and 7.1 would lose data, so those are always left alone;
+    lossless and DTS tracks are too, unless audio_protect_hq is turned off."""
+    if s["audio_protect_hq"] and t["codec"].startswith(HQ_CODECS):
+        return False
     return 0 < t["channels"] <= 6 and "atmos" not in f"{t['profile']} {t['title']}".lower()
 
 
@@ -190,12 +196,19 @@ def _has_level(t, target):
         return False
 
 
-def level_pending(p, s, keep):
-    """Kept tracks whose volume still has to be checked against the target."""
+def level_pending(path, p, s, keep):
+    """Kept tracks whose volume still has to be checked against the target. When the main track cannot be
+    levelled the whole file is left alone: levelling only its AC-3 companion would gain nothing."""
     target = s["audio_target_lufs"]
     if not s["audio_normalize"] or p.get("level_checked") == target:
         return []
-    return [i for i in keep if can_level(p["tracks"][i]) and not _has_level(p["tracks"][i], target)]
+    if s["audio_level_scope"] == "tv" and not paths.is_tv(path):
+        return []
+    tracks = p["tracks"]
+    main = min(keep, key=lambda i: (tracks[i]["extra"], not tracks[i]["default"], i), default=None)
+    if main is None or not can_level(tracks[main], s):
+        return []
+    return [i for i in keep if can_level(tracks[i], s) and not _has_level(p["tracks"][i], target)]
 
 
 def work(path, p, s):
@@ -209,7 +222,7 @@ def work(path, p, s):
     gone = [t for i, t in enumerate(p["tracks"]) if i not in keep]
     if gone:
         todo.append(f"remove {names(gone)} audio")
-    if level_pending(p, s, keep):
+    if level_pending(path, p, s, keep):
         todo.append("level volume")
     return ", ".join(todo), ""
 
@@ -259,18 +272,17 @@ def gain_for(lufs, target):
 
 
 def _encoder(t):
-    """(ffmpeg encoder, bitrate or None) for a levelled track: same codec where possible."""
+    """(ffmpeg encoder, bitrate or None) for a levelled track: same codec where possible, at a high
+    bitrate because the source has been compressed once already."""
     codec, ch = t["codec"], t["channels"]
     if codec == "flac":
         return "flac", None
     if codec == "aac" or (ch <= 2 and codec not in ("ac3", "eac3", "opus")):
-        return "aac", {1: "96k", 2: "192k"}.get(ch, "384k")
+        return "aac", {1: "128k", 2: "256k"}.get(ch, "512k")
     if codec == "opus":
-        return "libopus", {1: "96k", 2: "160k"}.get(ch, "384k")
-    small = {1: "96k", 2: "192k"}.get(ch)
-    if codec == "ac3":
-        return "ac3", small or "640k"
-    return "eac3", small or ("448k" if codec == "eac3" else "640k")  # DTS, TrueHD, PCM -> E-AC-3
+        return "libopus", {1: "96k", 2: "192k"}.get(ch, "448k")
+    # everything else (DTS, TrueHD, PCM with the protection off) becomes E-AC-3
+    return "ac3" if codec == "ac3" else "eac3", {1: "128k", 2: "256k"}.get(ch, "640k")
 
 
 def output_args(p, keep, gains, target):

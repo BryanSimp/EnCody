@@ -104,6 +104,8 @@ the first scan probes every file once more, and every file that needs work is re
 |---|---|---|
 | Remove non-English audio tracks | off | See below. |
 | Level the volume | off | Brings every audio track to the target loudness. |
+| Level the volume of | movies and TV | Or TV shows only (files under `<drive>/tvshows/`). |
+| Never re-encode lossless or DTS audio | on | TrueHD, DTS (all kinds), FLAC, ALAC and PCM are not levelled. |
 | Target loudness | `-24` LUFS | US TV level. `-20` is louder. Changing it later processes every file again. |
 
 **Removing languages.** The original language comes from Sonarr/Radarr (URL + API key under Integrations), looked up on
@@ -126,8 +128,10 @@ episode or movie, it may download it again.
 **Levelling.** Each track is decoded once to measure its loudness (EBU R128 integrated), then gets one constant gain, at
 most +20 dB, so quiet and loud scenes keep their difference. A limiter catches peaks above -1.5 dBFS when a track is
 turned up. Tracks within 1 LU of the target, and silent ones, are not changed. Levelling has to re-encode the track:
-AC-3, E-AC-3, AAC, FLAC and Opus keep their codec; DTS, TrueHD and PCM become E-AC-3 5.1 640k (mono/stereo: AAC).
-7.1 and Atmos tracks are never levelled, because re-encoding would lose channels or objects. Levelled tracks carry an
+AC-3, E-AC-3, AAC and Opus keep their codec, at a high bitrate (5.1: 640k AC-3/E-AC-3, 512k AAC). That is a small
+quality loss. Lossless and DTS tracks are protected by default; with the protection off, DTS, TrueHD and PCM become
+E-AC-3 640k (mono/stereo: AAC). 7.1 and Atmos tracks are never levelled, because re-encoding would lose channels or
+objects. When the main track of a file is not levelled, its other tracks are not either. Levelled tracks carry an
 `ENCODY_LOUDNESS` tag (MKV), so they are not levelled twice. The queue ETA does not count audio-only jobs.
 
 ### Skip rules
