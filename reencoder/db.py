@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS files (
     path TEXT PRIMARY KEY,
     size INTEGER NOT NULL,
     mtime REAL NOT NULL,
-    status TEXT NOT NULL,          -- todo | running | done | ok | skipped | failed | no_savings
+    status TEXT NOT NULL,          -- todo | running | done | ok | skipped | failed | no_savings | review
     reason TEXT DEFAULT '',
     failures INTEGER DEFAULT 0,
     probe TEXT,                    -- JSON summary from media.summarize()
@@ -101,6 +101,9 @@ class DB:
             self.x("UPDATE files SET status=?, reason=?, failures=?, updated=? WHERE path=?",
                    (status, reason, failures, time.time(), path))
 
+    def set_probe(self, path, probe):
+        self.x("UPDATE files SET probe=? WHERE path=?", (json.dumps(probe), path))
+
     def delete_files(self, paths):
         self.many("DELETE FROM files WHERE path = ?", [(p,) for p in paths])
 
@@ -111,6 +114,7 @@ class DB:
             "done": c.get("done", 0) + c.get("ok", 0),
             "todo": c.get("todo", 0) + c.get("running", 0),
             "failed": c.get("failed", 0),
+            "review": c.get("review", 0),
             "skipped": c.get("skipped", 0) + c.get("no_savings", 0),
         }
 

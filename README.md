@@ -86,13 +86,49 @@ All settings are in the UI and stored in `/config/reencoder.db`.
 | Stuck job watchdog | `10` min | Kills ffmpeg when neither the output time nor the video frame count moved for N minutes (paused time not counted), marks the file failed with the ffmpeg error tail, and moves on. `0` = off. |
 | Concurrent jobs | `1` | One at a time is best for a single A310. |
 
-Audio, subtitles, attachments and chapters are always copied (`-map 0 -c copy`); only the main video stream is
-re-encoded. Data streams (e.g. MP4 timecode tracks) are dropped. MP4 text subtitles (`mov_text`) are converted to SRT
+Subtitles, attachments and chapters are always copied (`-map 0 -c copy`), and so is audio unless an
+[audio rule](#audio) is on; only the main video stream is re-encoded. Data streams (e.g. MP4 timecode tracks) are dropped. MP4 text subtitles (`mov_text`) are converted to SRT
 when the output is MKV, because MKV cannot hold `mov_text`.
 
 **Output name:** the extension is kept when the container can hold the result (`.mkv`, `.mp4`, `.m4v`, `.mov`).
 Other files (`.avi`, `.wmv`, `.ts`, `.webm`) become `.mkv`. A rename is logged as `RENAMED ... (Sonarr/Radarr/Jellyfin
 will see a new path)`.
+
+### Audio
+Both rules are off by default. They also apply to files whose video is already done, in the target codec, "not
+smaller", HDR or below the minimum size: those get an *audio only* job, which copies the video bit for bit. Hardlinked,
+recent and Dolby Vision files are still left alone. **Turning a rule on makes Encody look at the whole library again**:
+the first scan probes every file once more, and every file that needs work is rewritten once.
+
+| Setting | Default | Notes |
+|---|---|---|
+| Remove non-English audio tracks | off | See below. |
+| Level the volume | off | Brings every audio track to the target loudness. |
+| Target loudness | `-24` LUFS | US TV level. `-20` is louder. Changing it later processes every file again. |
+
+**Removing languages.** The original language comes from Sonarr/Radarr (URL + API key under Integrations), looked up on
+every scan by folder. Path mappings from Download cleanup are used too.
+
+| Title | Audio in the file | What happens |
+|---|---|---|
+| English | English + others | The others are removed. Untagged tracks stay. |
+| English | only other languages (a commentary track does not count as English) | **Needs review** |
+| Not English (*The Motorcycle Diaries*) | has the original language or English | Not touched, all tracks stay. |
+| Not English | neither | **Needs review** |
+| Unknown (not in Sonarr/Radarr) | has any non-English track | **Needs review** |
+| Any | only untagged and/or English | Not touched. |
+
+**Needs review tab.** These files are not encoded until you choose: *Keep as is* (never asked again for this file),
+*English only*, or *Delete file*. Tick several to decide on a whole season at once. Delete follows the "original"
+settings below (trash or gone for good) and is refused while dry run is on. If Sonarr/Radarr still monitors a deleted
+episode or movie, it may download it again.
+
+**Levelling.** Each track is decoded once to measure its loudness (EBU R128 integrated), then gets one constant gain, at
+most +20 dB, so quiet and loud scenes keep their difference. A limiter catches peaks above -1.5 dBFS when a track is
+turned up. Tracks within 1 LU of the target, and silent ones, are not changed. Levelling has to re-encode the track:
+AC-3, E-AC-3, AAC, FLAC and Opus keep their codec; DTS, TrueHD and PCM become E-AC-3 5.1 640k (mono/stereo: AAC).
+7.1 and Atmos tracks are never levelled, because re-encoding would lose channels or objects. Levelled tracks carry an
+`ENCODY_LOUDNESS` tag (MKV), so they are not levelled twice. The queue ETA does not count audio-only jobs.
 
 ### Skip rules
 | Rule | Default |
@@ -103,7 +139,7 @@ will see a new path)`.
 | Hardlinked (`st_nlink > 1`) | on (see [Hardlinks](#hardlinks-and-seeding)) |
 | HDR sources | skipped. Turn off to encode HDR10/HLG as 10-bit with the colour tags kept. |
 | Dolby Vision | **always skipped**: the DV layer cannot be carried over, and the rule is "never silently strip HDR". |
-| Smaller than N MB | 200 |
+| Smaller than N MB | 200 (video only; audio rules still apply) |
 | Failed N times | 2. Press *Retry* on the *Failed / skipped* tab. |
 | Not smaller (output not at least N % smaller, see Verify) | counted as skipped, original kept, never retried automatically while the file is unchanged (Retry button available). |
 
@@ -223,7 +259,7 @@ The pipeline for every file:
 2. Encode to `.<name>.reencode.tmp.<ext>` **in the same folder**. The leading dot makes Jellyfin, Sonarr and Radarr
    ignore it; the same folder means the final rename is atomic.
 3. Verify, all must pass: ffmpeg exit code 0; ffprobe reads the output and it is not empty; duration within
-   tolerance; at least 1 video stream; audio and subtitle stream counts equal the original; output at least N %
+   tolerance; at least 1 video stream; audio (minus tracks removed on purpose) and subtitle stream counts equal the original; output at least N %
    smaller (else: skipped as `not smaller`, never retried); decode test (if on). Any failure → temp deleted,
    original untouched.
 4. Only then: atomic `rename()` of the temp file over the final name, then the original is deleted / trashed.

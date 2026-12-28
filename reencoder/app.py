@@ -1,15 +1,17 @@
 """FastAPI app: JSON API + one static page. Every route except /health needs basic auth."""
 import base64
 import datetime as dt
+import json
 import logging
 import os
 import secrets
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-from . import config, encoder, log as logmod, paths, schedule
+from . import audio, config, encoder, log as logmod, media, paths, replace, schedule
 from .db import DB
 from .settings import DEFAULTS, SECRET_KEYS, validate
 from .worker import Worker
@@ -159,7 +161,11 @@ def create_app(db=None, start_worker=True):
         else:
             rows = db.q("SELECT * FROM files WHERE status = ? ORDER BY size DESC LIMIT ?", (status, limit))
             for r in rows:
-                r.pop("probe", None)
+                probe = r.pop("probe", None)
+                if status == "review" and probe:
+                    probe = json.loads(probe)
+                    r["tracks"] = [audio.track_label(t) for t in probe.get("tracks") or []]
+                    r["can_strip"] = audio.can_strip(probe)
         out = []
         for r in rows:
             p = r.pop("probe", None) or {}
@@ -177,12 +183,58 @@ def create_app(db=None, start_worker=True):
         body = await request.json() if await request.body() else {}
         path = body.get("path")
         if path:
-            n = db.x("UPDATE files SET status='todo', failures=0, reason='' WHERE path=? AND status IN "
-                     "('failed','no_savings')", (paths.safe_path(path),))
+            n = db.x("UPDATE files SET status='todo', failures=0, reason='', "
+                     "probe=CASE status WHEN 'no_savings' THEN json_remove(probe, '$.video_final') ELSE probe END "
+                     "WHERE path=? AND status IN ('failed','no_savings')", (paths.safe_path(path),))
         else:
             n = db.x("UPDATE files SET status='todo', failures=0, reason='' WHERE status='failed'")
         log.info(f"Retry: {n} file(s) back in the queue")
         return {"reset": n}
+
+    @app.post("/api/review")
+    async def review(request: Request):
+        """Decide on files in "Needs review": keep (as it is) | strip (English audio only) | delete."""
+        body = await request.json()
+        action, wanted = body.get("action"), body.get("paths")
+        if action not in ("keep", "strip", "delete") or not isinstance(wanted, list):
+            raise HTTPException(400, "expected {action: keep|strip|delete, paths: [...]}")
+        s = db.settings()
+        if worker.scanning:
+            raise HTTPException(409, "A scan is running, try again when it is done")
+        if action == "delete" and s["dry_run"]:
+            raise HTTPException(409, "Dry run is on: turn it off in Settings to delete files")
+        done, errors = 0, []
+        for path in wanted:
+            path = paths.safe_path(str(path))
+            row, name = db.file(path), paths.display(path)
+            if not row or row["status"] != "review" or not row["probe"]:
+                errors.append(f"{name}: not waiting for review")
+                continue
+            try:
+                st = os.stat(path)
+                if (st.st_size, st.st_mtime) != (row["size"], row["mtime"]):
+                    errors.append(f"{name}: changed since the last scan, scan again")
+                    continue
+                if action == "delete":
+                    note = replace.delete(path, s)
+                    db.delete_files([path])
+                    now = time.time()
+                    db.add_history(path=path, started=now, finished=now, orig_size=row["size"], new_size=0,
+                                   saved=0, media_sec=0, result="deleted", message=f"{row['reason']}; {note}")
+                    log.info(f"REVIEW {name}: {note} ({row['reason']})")
+                else:
+                    if action == "strip" and not audio.can_strip(row["probe"]):
+                        errors.append(f"{name}: has no English track to keep")
+                        continue
+                    row["probe"]["lang_choice"] = action
+                    db.set_probe(path, row["probe"])
+                    db.set_status(path, *media.classify(path, row["probe"], s, row["size"]))
+                    log.info(f"REVIEW {name}: " + ("keep all audio" if action == "keep" else "keep English audio only"))
+                done += 1
+            except OSError as e:
+                errors.append(f"{name}: {e}")
+        worker.idle_logged = False
+        return {"done": done, "errors": errors}
 
     @app.post("/api/scan")
     def scan():

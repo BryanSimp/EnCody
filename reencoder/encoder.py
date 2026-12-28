@@ -6,7 +6,7 @@ import threading
 import time
 from collections import deque
 
-from . import config, integrations, paths
+from . import audio, config, integrations, paths
 
 MUXERS = {".mkv": "matroska", ".mp4": "mp4", ".m4v": "mp4", ".mov": "mov"}
 SVT_PRESETS = {"veryslow": 2, "slower": 3, "slow": 4, "medium": 6, "fast": 8, "faster": 10, "veryfast": 12}
@@ -71,8 +71,9 @@ def final_path(path, s):
     return path if ext.lower() == new_ext else stem + new_ext
 
 
-def build_cmd(src, dst, p, s, remux=False, hw_decode=True):
-    """ffmpeg command: copy every stream, re-encode only the main video stream.
+def build_cmd(src, dst, p, s, remux=False, hw_decode=True, keep=None, gains=None):
+    """ffmpeg command: copy every stream, re-encode only the main video stream (not with remux=True).
+    keep = audio tracks to keep (None = all), gains = {audio track: dB} for tracks to level.
     With QSV the video is also decoded on the GPU when possible; hw_decode=False forces CPU decoding."""
     ext = os.path.splitext(dst)[1].lower()
     qsv = s["codec"].endswith("_qsv")
@@ -95,8 +96,11 @@ def build_cmd(src, dst, p, s, remux=False, hw_decode=True):
             # Frames stay in GPU memory from decoder to encoder (no CPU decode, no upload).
             cmd += ["-hwaccel", "qsv", "-hwaccel_device", "qs", "-hwaccel_output_format", "qsv",
                     f"-c:v:{vi}", dec]
+    cmd += audio.no_drc(p, gains or {})
     cmd += ["-i", src, "-map", "0", "-map", "-0:d", "-map_metadata", "0", "-map_chapters", "0",
             "-c", "copy"]
+    if keep is not None:
+        cmd += audio.output_args(p, keep, gains or {}, s["audio_target_lufs"])
     if not remux:
         v = f"v:{vi}"
         cmd += [f"-c:{v}", s["codec"]]
@@ -134,7 +138,7 @@ class Encode:
     line comes late keeps it at N/A for a long time while the video encodes fine. So progress also
     counts video frames (frame= / source fps), and a job only counts as stalled when neither moves."""
 
-    def __init__(self, cmd, duration, fps=0.0):
+    def __init__(self, cmd, duration, fps=0.0, stderr_lines=40):
         self.cmd = cmd
         self.duration = duration or 0
         self.src_fps = fps or 0.0
@@ -143,7 +147,7 @@ class Encode:
         self.fps = 0.0
         self.started = time.time()
         self.proc = None
-        self.stderr = deque(maxlen=40)
+        self.stderr = deque(maxlen=stderr_lines)
         self.aborted = False
         self.paused = False
         self.paused_total = 0.0
@@ -200,7 +204,7 @@ class Encode:
         if self.aborted:
             return -1
         self.proc = subprocess.Popen(self.cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                     text=True, bufsize=1)
+                                     text=True, errors="replace", bufsize=1)
         if self.aborted:  # aborted while starting
             self.proc.kill()
         t = threading.Thread(target=lambda: [self.stderr.append(l.rstrip()) for l in self.proc.stderr],
